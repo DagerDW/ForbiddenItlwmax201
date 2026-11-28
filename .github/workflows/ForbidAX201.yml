@@ -21,7 +21,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Siapkan MacKernelSDK (commit yang diuji: 3f75008)
+      - name: "Siapkan MacKernelSDK (commit yang diuji: 3f75008)"
         run: |
           git clone https://github.com/acidanthera/MacKernelSDK
           git -C MacKernelSDK checkout 3f75008
