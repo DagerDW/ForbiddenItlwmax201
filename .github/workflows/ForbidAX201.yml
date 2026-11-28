@@ -7,21 +7,23 @@ on:
         description: "Versi macOS target"
         type: choice
         default: tahoe
-        options: [tahoe, sequoia, sonoma]
+        options:
+          - tahoe
+          - sequoia
+          - sonoma
 
 jobs:
   build:
-    # Intel runner dipilih karena pengembang menguji build di mesin Intel.
-    # Kalau label ini tidak tersedia, ganti ke macos-15 dan lihat apakah build lolos.
     runs-on: macos-15-intel
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Siapkan MacKernelSDK (commit uji 3f75008)
+      - name: Clone MacKernelSDK
         run: |
           git clone https://github.com/acidanthera/MacKernelSDK
           git -C MacKernelSDK checkout 3f75008
@@ -34,7 +36,7 @@ jobs:
             python3 tools/build.py --target ${{ inputs.target }} --out build
           fi
 
-      - name: Ambil Lilu DEBUG (SDK untuk BTLEAdvFixup)
+      - name: Download Lilu DEBUG
         run: |
           mkdir -p btlesdk/dl
           gh release download --repo acidanthera/Lilu --pattern '*DEBUG.zip' --dir btlesdk/dl
@@ -50,7 +52,7 @@ jobs:
             python3 tools/build_btleadv.py --target ${{ inputs.target }} --out build/btleadv --tree btlesdk
           fi
 
-      - name: Kemas kext
+      - name: Package kexts
         run: |
           mkdir -p dist
           F=$(find build -name ForbiddenItlwm.kext -maxdepth 3 | head -n1)
@@ -58,7 +60,8 @@ jobs:
           ditto -c -k --keepParent "$F" dist/ForbiddenItlwm-${{ inputs.target }}.zip
           ditto -c -k --keepParent "$B" dist/BTLEAdvFixup-${{ inputs.target }}.zip
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
           name: kext-${{ inputs.target }}
           path: dist/*.zip
