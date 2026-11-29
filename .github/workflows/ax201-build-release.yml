@@ -1,0 +1,113 @@
+name: AX201 Focused Build and Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos_target:
+        description: Select macOS build target
+        required: true
+        type: choice
+        options:
+          - tahoe
+          - sequoia
+          - sonoma
+          - all
+        default: all
+  push:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '.github/workflows/ax201-build-release.yml'
+    tags:
+      - 'AX201-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-wifi:
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [tahoe, sequoia, sonoma]
+
+    steps:
+      - name: Select target
+        id: select
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != "workflow_dispatch" || "${{ inputs.macos_target }}" == "all" || "${{ inputs.macos_target }}" == "${{ matrix.target }}" ]]; then
+            echo "run_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.select.outputs.run_build == 'true'
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        if: steps.select.outputs.run_build == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Fetch MacKernelSDK
+        if: steps.select.outputs.run_build == 'true'
+        run: git clone https://github.com/acidanthera/MacKernelSDK.git MacKernelSDK
+
+      - name: Build
+        if: steps.select.outputs.run_build == 'true'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 tools/build.py
+
+      - name: Package kexts
+        if: steps.select.outputs.run_build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package
+          found=0
+          while IFS= read -r -d '' kext; do
+            found=1
+            name="$(basename "$kext")"
+            ditto -c -k --sequesterRsrc --keepParent "$kext" "package/${name}-${{ matrix.target }}.zip"
+          done < <(find . -type d -name '*.kext' -print0)
+          if [[ "$found" -eq 0 ]]; then
+            echo "No .kext bundles found. Check build script and output locations."
+            exit 1
+          fi
+
+      - name: Upload build artifact
+        if: steps.select.outputs.run_build == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: AX201-${{ matrix.target }}
+          path: package/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/AX201-v')
+    needs: build-wifi
+    runs-on: macos-15-intel
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" release-assets/*.zip             --repo "${GITHUB_REPOSITORY}"             --title "$TAG"             --generate-notes
+
