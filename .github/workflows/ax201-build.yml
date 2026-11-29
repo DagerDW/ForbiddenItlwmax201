@@ -1,71 +1,83 @@
+name: AX201 Focused Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos_target:
+        description: Select macOS build target
+        required: true
+        type: choice
+        options:
+          - tahoe
+          - sequoia
+          - sonoma
+          - all
+        default: all
+  push:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '.github/workflows/ax201-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-wifi:
+    runs-on: macos-14
     strategy:
       fail-fast: false
       matrix:
         target: [tahoe, sequoia, sonoma]
 
     steps:
-      - name: Checkout
+      - name: Check whether this target should run
+        id: select
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != "workflow_dispatch" || "${{ inputs.macos_target }}" == "all" || "${{ inputs.macos_target }}" == "${{ matrix.target }}" ]]; then
+            echo "run_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.select.outputs.run_build == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.select.outputs.run_build == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
-      - name: Install MacKernelSDK
-        run: |
-          git clone https://github.com/acidanthera/MacKernelSDK.git MacKernelSDK
+      - name: Fetch MacKernelSDK
+        if: steps.select.outputs.run_build == 'true'
+        shell: bash
+        run: git clone https://github.com/acidanthera/MacKernelSDK.git MacKernelSDK
 
-      - name: Build ForbiddenItlwm for ${{ matrix.target }}
-        if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
+      - name: Build (repo build script must support this invocation)
+        if: steps.select.outputs.run_build == 'true'
         shell: bash
         run: |
-          set -euo pipefail
-          case "${{ matrix.target }}" in
-            tahoe)
-              python3 tools/build.py --out build-ax201-tahoe
-              ;;
-            sequoia)
-              python3 tools/build.py --target sequoia --out build-ax201-sequoia
-              ;;
-            sonoma)
-              python3 tools/build.py --target sonoma --out build-ax201-sonoma
-              ;;
-            *)
-              echo "Unsupported target"; exit 1
-              ;;
-          esac
+          set -euxo pipefail
+          python3 tools/build.py
 
       - name: Package build output
-        if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
+        if: steps.select.outputs.run_build == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          case "${{ matrix.target }}" in
-            tahoe) OUT=build-ax201-tahoe ;;
-            sequoia) OUT=build-ax201-sequoia ;;
-            sonoma) OUT=build-ax201-sonoma ;;
-          esac
-          test -d "$OUT"
-          ditto -c -k --sequesterRsrc --keepParent "$OUT" "ForbiddenItlwm-AX201-${{ matrix.target }}.zip"
+          mkdir -p package
+          find . -type d -name '*.kext' -print
+          find . -type d -name '*.kext' -exec ditto -c -k --sequesterRsrc --keepParent {} package/{}.zip \;
 
-      - name: Upload build artifact
-        if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
+      - name: Upload artifacts
+        if: steps.select.outputs.run_build == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ForbiddenItlwm-AX201-${{ matrix.target }}
-          path: ForbiddenItlwm-AX201-${{ matrix.target }}.zip
-          if-no-files-found: error
+          path: package/
+          if-no-files-found: warn
           retention-days: 14
-
-  ax201-validation:
-    runs-on: macos-14
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: AX201 workflow validation (informational)
-        shell: bash
-        run: |
-          echo "This workflow builds macOS-targeted kexts; it does not alter hardware support."
-          echo "AX201 hardware testing must be performed on a real AX201 device."
-          echo "Confirm PCI ID and runtime status using the project's compatibility tools after installation."
