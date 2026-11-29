@@ -91,6 +91,50 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$KEXT" "release-assets/ForbiddenItlwm-${VERSION}-${BUILD_TARGET}.zip"
           ls -lh release-assets
 
+      - name: Download Lilu DEBUG SDK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
+        run: |
+          set -euo pipefail
+          TREE="$RUNNER_TEMP/btle-tree"
+          mkdir -p "$TREE"
+          ln -s "$PWD/MacKernelSDK" "$TREE/MacKernelSDK"
+          curl -fL --retry 3 --retry-delay 2 \
+            https://github.com/acidanthera/Lilu/releases/download/1.7.2/Lilu-1.7.2-DEBUG.zip \
+            -o "$RUNNER_TEMP/Lilu-DEBUG.zip"
+          mkdir -p "$RUNNER_TEMP/lilu-extract"
+          ditto -x -k "$RUNNER_TEMP/Lilu-DEBUG.zip" "$RUNNER_TEMP/lilu-extract"
+          LILU_KEXT="$(find "$RUNNER_TEMP/lilu-extract" -type d -name Lilu.kext -print -quit)"
+          if [ -z "$LILU_KEXT" ]; then
+            echo "::error::Lilu.kext not found in DEBUG archive"
+            find "$RUNNER_TEMP/lilu-extract" -maxdepth 4 -print
+            exit 1
+          fi
+          ln -s "$LILU_KEXT" "$TREE/Lilu.kext"
+          echo "SDK tree prepared:"
+          ls -la "$TREE"
+
+      - name: Build BTLEAdvFixup
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.os_target }}" in
+            Tahoe) BUILD_TARGET=tahoe; OUT=build-tahoe/btleadv ;;
+            Sequoia) BUILD_TARGET=sequoia; OUT=build-sequoia/btleadv ;;
+            Sonoma) BUILD_TARGET=sonoma; OUT=build-sonoma/btleadv ;;
+          esac
+          TREE="$RUNNER_TEMP/btle-tree"
+          python3 tools/build_btleadv.py --target "$BUILD_TARGET" --out "$OUT" --tree "$TREE"
+          KEXT="$OUT/BTLEAdvFixup.kext"
+          if [ ! -d "$KEXT" ]; then
+            echo "::error::BTLEAdvFixup build did not produce $KEXT"
+            find "$OUT" -maxdepth 3 -print || true
+            exit 1
+          fi
+          VERSION="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
+          ditto -c -k --sequesterRsrc --keepParent "$KEXT" "release-assets/BTLEAdvFixup-${VERSION}-${BUILD_TARGET}.zip"
+          ls -lh release-assets
+
       - name: Upload build artifact
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
         uses: actions/upload-artifact@v5
@@ -106,6 +150,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Download build artifacts
         uses: actions/download-artifact@v5
@@ -132,7 +178,7 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Generate checksums and notes
+      - name: Generate checksums and automatic release notes
         shell: bash
         run: |
           set -euo pipefail
@@ -144,21 +190,53 @@ jobs:
             exit 1
           fi
           shasum -a 256 "${ZIP_FILES[@]}" > SHA256SUMS.txt
+
+          VERSION="${{ steps.meta.outputs.tag }}"
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          REPO="${GITHUB_REPOSITORY}"
+          TARGETS="Tahoe, Sequoia, Sonoma"
+
+          PREVIOUS_TAG="$(git tag --list 'AX201-v*' --sort=-version:refname | grep -v -F "$VERSION" | head -n 1 || true)"
+          CHANGELOG=""
+          if [ -n "$PREVIOUS_TAG" ]; then
+            CHANGELOG="$(git log --pretty=format:'- %s (%h)' "$PREVIOUS_TAG"..HEAD)"
+            RANGE="$PREVIOUS_TAG..HEAD"
+          else
+            CHANGELOG="$(git log -n 15 --pretty=format:'- %s (%h)' HEAD)"
+            RANGE="latest 15 commits"
+          fi
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="- No commit summary available."
+          fi
+
           cat > RELEASE_NOTES.md <<EOF
-          # ForbiddenItlwm AX201 — ${{ steps.meta.outputs.tag }}
+          # ForbiddenItlwm AX201 — ${VERSION}
 
-          **Release channel:** ${{ steps.meta.outputs.channel }}
+          **Channel:** ${CHANNEL}
+          **Repository:** ${REPO}
+          **Build targets:** ${TARGETS}
 
-          Experimental build. Test on a backup EFI/USB before using on your main boot configuration.
+          ## Included builds
+          - ForbiddenItlwm Wi-Fi Kext for selected macOS targets
+          - BTLEAdvFixup Kext for selected macOS targets
+          - SHA-256 checksums (\`SHA256SUMS.txt\`)
 
-          ## Included
-          - macOS target-specific ForbiddenItlwm Kext ZIP files
-          - SHA-256 checksums (SHA256SUMS.txt)
+          ## Changes in this build
+          Commit range: \`${RANGE}\`
 
-          ## Compatibility
-          Use only the Kext built for the macOS version you are running.
+          ${CHANGELOG}
+
+          ## Installation notes
+          - Select the Kext build matching your macOS version.
+          - Back up your EFI before installation.
+          - Follow the repository installation guide for Lilu and Bluetooth-related Kexts.
+          - Experimental build: stability and compatibility are not guaranteed for every hardware or macOS configuration.
+
+          ## Checksums
+          Verify ZIP files using \`SHA256SUMS.txt\`.
           EOF
-
+          echo "Generated release notes:"
+          cat RELEASE_NOTES.md
       - name: Create or update release and assets
         env:
           GH_TOKEN: ${{ github.token }}
