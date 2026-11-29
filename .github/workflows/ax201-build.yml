@@ -44,11 +44,11 @@ jobs:
 
       - name: Checkout repository
         if: steps.select.outputs.run_build == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
         if: steps.select.outputs.run_build == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.x'
 
@@ -75,7 +75,7 @@ jobs:
 
       - name: Upload artifacts
         if: steps.select.outputs.run_build == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ForbiddenItlwm-AX201-${{ matrix.target }}
           path: package/
