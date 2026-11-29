@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. AX201-v1.0.0-beta.2)'
+        description: 'Release version, e.g. AX201-v1.0.0-beta.2'
         required: true
         type: string
       target:
-        description: 'Build macOS target'
+        description: 'macOS target'
         required: true
         default: 'all'
         type: choice
@@ -26,75 +26,76 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.os_target }}
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
-        target: [Tahoe, Sequoia, Sonoma]
+        os_target: [Tahoe, Sequoia, Sonoma]
+
     steps:
-      - name: Skip targets not selected (manual run)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.target != 'all' && inputs.target != matrix.target }}
-        run: echo "Skipping ${{ matrix.target }}"
+      - name: Skip target when not selected
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.target != 'all' && inputs.target != matrix.os_target }}
+        run: echo "Skipping target ${{ matrix.os_target }}"
 
       - name: Checkout
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
         uses: actions/checkout@v5
 
       - name: Set up Python
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - name: Inspect repository build instructions
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
+      - name: Install MacKernelSDK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
         run: |
           set -euo pipefail
-          echo "Repository contents:"
-          ls -la
-          echo "Build-related files:"
-          find . -maxdepth 3 -type f \( -name 'Makefile' -o -name '*.py' -o -name '*.sh' \) | sort
+          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK MacKernelSDK
 
-      - name: Build (repository build entry point)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
+      - name: Build ForbiddenItlwm for target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
+        shell: bash
         run: |
           set -euo pipefail
-          # NOTE: This entry point is an assumption and must be adjusted if the repository
-          # uses a different build command. Fail clearly instead of silently packaging sources.
-          if [ -f tools/build.py ]; then
-            python3 tools/build.py
-          elif [ -f Makefile ]; then
-            make
-          else
-            echo "::error::No recognized build entry point (tools/build.py or Makefile). Inspect repository build documentation."
+          case "${{ matrix.os_target }}" in
+            Tahoe)
+              BUILD_TARGET=tahoe
+              OUT=build-tahoe
+              ;;
+            Sequoia)
+              BUILD_TARGET=sequoia
+              OUT=build-sequoia
+              ;;
+            Sonoma)
+              BUILD_TARGET=sonoma
+              OUT=build-sonoma
+              ;;
+            *)
+              echo "::error::Unknown target"
+              exit 1
+              ;;
+          esac
+
+          python3 tools/build.py --target "$BUILD_TARGET" --out "$OUT"
+
+          KEXT="$OUT/ForbiddenItlwm.kext"
+          if [ ! -d "$KEXT" ]; then
+            echo "::error::Build did not produce $KEXT"
             exit 1
           fi
 
-      - name: Package Kext output
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
-        run: |
-          set -euo pipefail
-          VERSION="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
-          TARGET="${{ matrix.target }}"
           mkdir -p release-assets
-          mapfile -t KEXTS < <(find . -type d -name '*.kext' -not -path './.git/*' | sort)
-          if [ "${#KEXTS[@]}" -eq 0 ]; then
-            echo "::error::No .kext bundle found. Build output may not have been generated."
-            exit 1
-          fi
-          for KEXT in "${KEXTS[@]}"; do
-            NAME="$(basename "$KEXT" .kext)"
-            ZIP="release-assets/${NAME}-${VERSION}-${TARGET}.zip"
-            ditto -c -k --sequesterRsrc --keepParent "$KEXT" "$ZIP"
-          done
+          VERSION="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
+          ditto -c -k --sequesterRsrc --keepParent "$KEXT" "release-assets/ForbiddenItlwm-${VERSION}-${BUILD_TARGET}.zip"
           ls -lh release-assets
 
-      - name: Upload build artifacts
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
+      - name: Upload build artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.os_target }}
         uses: actions/upload-artifact@v5
         with:
-          name: AX201-${{ matrix.target }}-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          name: AX201-${{ matrix.os_target }}-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
           path: release-assets/*.zip
           if-no-files-found: error
 
@@ -103,22 +104,20 @@ jobs:
     runs-on: macos-15
     needs: build
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
       - name: Download build artifacts
         uses: actions/download-artifact@v5
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: Determine release metadata
+      - name: Release metadata
         id: meta
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "title=ForbiddenItlwm AX201 $VERSION" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" == *-beta* ]]; then
             echo "channel=Beta" >> "$GITHUB_OUTPUT"
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
@@ -129,40 +128,38 @@ jobs:
             echo "channel=Final" >> "$GITHUB_OUTPUT"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "title=ForbiddenItlwm AX201 $VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Create checksums and release notes
+      - name: Generate checksums and notes
+        shell: bash
         run: |
           set -euo pipefail
+          cd artifacts
           shopt -s nullglob
-          FILES=(artifacts/*.zip)
-          if [ "${#FILES[@]}" -eq 0 ]; then
-            echo "::error::No ZIP build artifacts downloaded."
+          ZIP_FILES=( *.zip )
+          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+            echo "::error::No ZIP files downloaded"
             exit 1
           fi
-          cd artifacts
-          shasum -a 256 *.zip > SHA256SUMS.txt
-          VERSION="${{ steps.meta.outputs.tag }}"
-          CHANNEL="${{ steps.meta.outputs.channel }}"
+          shasum -a 256 "${ZIP_FILES[@]}" > SHA256SUMS.txt
           cat > RELEASE_NOTES.md <<EOF
-          # ForbiddenItlwm AX201 — ${VERSION}
+          # ForbiddenItlwm AX201 — ${{ steps.meta.outputs.tag }}
 
-          **Channel:** ${CHANNEL}
+          **Release channel:** ${{ steps.meta.outputs.channel }}
 
-          Experimental build artifacts for testing. Compatibility and stability depend on macOS version, hardware, and configuration.
+          Experimental build. Test on a backup EFI/USB before using on your main boot configuration.
 
-          ## Assets
-          - macOS target-specific Kext ZIP files
-          - SHA-256 checksums in \`SHA256SUMS.txt\`
+          ## Included
+          - macOS target-specific ForbiddenItlwm Kext ZIP files
+          - SHA-256 checksums (SHA256SUMS.txt)
 
-          ## Installation
-          Follow the project's installation documentation. Back up your EFI and existing wireless kext before testing.
+          ## Compatibility
+          Use only the Kext built for the macOS version you are running.
           EOF
-          ls -lh
 
-      - name: Create or update release
+      - name: Create or update release and assets
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
           TAG="${{ steps.meta.outputs.tag }}"
@@ -171,11 +168,9 @@ jobs:
           PRERELEASE="${{ steps.meta.outputs.prerelease }}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; updating metadata and assets."
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
             gh release upload "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt --clobber
           else
-            echo "Creating new release $TAG."
             if [ "$PRERELEASE" = "true" ]; then
               gh release create "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt \
                 --title "$TITLE" --notes "$NOTES" --prerelease --target "$GITHUB_SHA"
