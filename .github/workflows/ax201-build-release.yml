@@ -34,21 +34,21 @@ jobs:
         target: [Tahoe, Sequoia, Sonoma]
     steps:
       - name: Skip targets not selected (manual run)
-        if: github.event_name == 'workflow_dispatch' && inputs.target != 'all' && inputs.target != matrix.target
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.target != 'all' && inputs.target != matrix.target }}
         run: echo "Skipping ${{ matrix.target }}"
 
       - name: Checkout
-        if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
         uses: actions/checkout@v5
 
       - name: Set up Python
-        if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Inspect repository build instructions
-        if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
         run: |
           set -euo pipefail
           echo "Repository contents:"
@@ -57,7 +57,7 @@ jobs:
           find . -maxdepth 3 -type f \( -name 'Makefile' -o -name '*.py' -o -name '*.sh' \) | sort
 
       - name: Build (repository build entry point)
-        if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
         run: |
           set -euo pipefail
           # NOTE: This entry point is an assumption and must be adjusted if the repository
@@ -72,10 +72,10 @@ jobs:
           fi
 
       - name: Package Kext output
-        if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
         run: |
           set -euo pipefail
-          VERSION="${{ inputs.version || github.ref_name }}"
+          VERSION="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
           TARGET="${{ matrix.target }}"
           mkdir -p release-assets
           mapfile -t KEXTS < <(find . -type d -name '*.kext' -not -path './.git/*' | sort)
@@ -91,6 +91,6 @@ jobs:
           ls -lh release-assets
 
       - name: Upload build artifacts
-        if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target }}
         uses: actions/upload-artifact@v5
         with:
