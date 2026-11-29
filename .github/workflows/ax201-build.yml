@@ -1,40 +1,7 @@
-name: AX201 Focused Build
-
-on:
-  workflow_dispatch:
-    inputs:
-      macos_target:
-        description: macOS build target
-        required: true
-        type: choice
-        options:
-          - tahoe
-          - sequoia
-          - sonoma
-          - all
-        default: all
-  push:
-    branches: [main]
-    paths:
-      - 'ForbiddenItlwm/**'
-      - 'itlwm/**'
-      - 'itl80211/**'
-      - 'include/**'
-      - 'BTLEAdvFixup/**'
-      - 'tools/**'
-      - '.github/workflows/ax201-build.yml'
-
-permissions:
-  contents: read
-
-jobs:
-  build-wifi:
-    runs-on: macos-14
     strategy:
       fail-fast: false
       matrix:
         target: [tahoe, sequoia, sonoma]
-    if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
 
     steps:
       - name: Checkout
@@ -50,6 +17,7 @@ jobs:
           git clone https://github.com/acidanthera/MacKernelSDK.git MacKernelSDK
 
       - name: Build ForbiddenItlwm for ${{ matrix.target }}
+        if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
         shell: bash
         run: |
           set -euo pipefail
@@ -69,6 +37,7 @@ jobs:
           esac
 
       - name: Package build output
+        if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
         shell: bash
         run: |
           set -euo pipefail
@@ -81,6 +50,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$OUT" "ForbiddenItlwm-AX201-${{ matrix.target }}.zip"
 
       - name: Upload build artifact
+        if: github.event_name != 'workflow_dispatch' || inputs.macos_target == 'all' || inputs.macos_target == matrix.target
         uses: actions/upload-artifact@v4
         with:
           name: ForbiddenItlwm-AX201-${{ matrix.target }}
