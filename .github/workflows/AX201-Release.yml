@@ -104,6 +104,9 @@ jobs:
     runs-on: macos-15
     needs: build
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
       - name: Download build artifacts
         uses: actions/download-artifact@v5
         with:
@@ -167,15 +170,15 @@ jobs:
           NOTES="$(cat artifacts/RELEASE_NOTES.md)"
           PRERELEASE="${{ steps.meta.outputs.prerelease }}"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
-            gh release upload "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES"
+            gh release upload "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           else
             if [ "$PRERELEASE" = "true" ]; then
-              gh release create "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt \
+              gh release create "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
                 --title "$TITLE" --notes "$NOTES" --prerelease --target "$GITHUB_SHA"
             else
-              gh release create "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt \
+              gh release create "$TAG" artifacts/*.zip artifacts/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
                 --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA"
             fi
           fi
